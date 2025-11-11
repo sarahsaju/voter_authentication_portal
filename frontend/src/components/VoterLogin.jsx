@@ -29,11 +29,11 @@ export default function VoterLogin(){
     ctx.drawImage(video, 0, 0, canvas.width, canvas.height)
     canvas.toBlob(async (blob)=>{
       const form = new FormData()
-      form.append('voterId', voterId)
+      form.append('id_visible', voterId)
       form.append('image', blob, 'capture.jpg')
       setStatus('Verifying...')
       try{
-        const resp = await axios.post('/verify-face', form, { headers: { 'Content-Type': 'multipart/form-data' } })
+        const resp = await axios.post('/api/verify-face', form, { headers: { 'Content-Type': 'multipart/form-data' } })
         if(resp.data && resp.data.success){ setStatus('Verified — proceed to vote'); setStep(2) }
         else { setStatus('Verification failed: ' + (resp.data && resp.data.sim ? ('SIM='+resp.data.sim) : 'Not verified')) }
       }catch(e){ setStatus('Error: '+e.message) }
@@ -46,7 +46,7 @@ export default function VoterLogin(){
     if(!confirmed) return
     setStatus('Submitting vote...')
     try{
-      const resp = await axios.post('/cast-vote', { voterId, vote: selected })
+      const resp = await axios.post('/api/cast-vote', { id_visible: voterId, selected_candidate: selected })
       if(resp.data && resp.data.success){ setStep(4); setStatus('Vote submitted successfully') }
       else setStatus('Vote failed')
     }catch(e){ setStatus('Vote error: '+e.message) }
