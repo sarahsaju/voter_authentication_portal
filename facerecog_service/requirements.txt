@@ -1,0 +1,8 @@
+Flask>=2.2
+python-dotenv>=1.0
+Werkzeug
+facenet-pytorch
+torch
+opencv-python
+numpy
+Pillow
