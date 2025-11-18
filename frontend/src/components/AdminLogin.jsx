@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import axios from 'axios';
 
 export default function AdminLogin({ onLoginSuccess }) {
+  const [role, setRole] = useState('admin');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -15,7 +16,8 @@ export default function AdminLogin({ onLoginSuccess }) {
     try {
       const response = await axios.post('/api/auth/admin/login', {
         email,
-        password
+        password,
+        role
       });
 
       if (response.data.token) {
@@ -45,6 +47,19 @@ export default function AdminLogin({ onLoginSuccess }) {
         )}
 
         <form onSubmit={handleLogin} className="space-y-4">
+          <div>
+            <label className="block text-gray-700 font-medium mb-2">Role</label>
+            <select
+              value={role}
+              onChange={(e) => setRole(e.target.value)}
+              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:border-blue-500"
+              required
+            >
+              <option value="admin">Admin</option>
+              <option value="developer">Developer</option>
+            </select>
+          </div>
+
           <div>
             <label className="block text-gray-700 font-medium mb-2">Email</label>
             <input
@@ -79,7 +94,9 @@ export default function AdminLogin({ onLoginSuccess }) {
         </form>
 
         <p className="text-center text-gray-600 text-sm mt-6">
-          Demo credentials: admin@example.com / admin123
+          Demo credentials:<br/>
+          Admin: admin@example.com / admin123<br/>
+          Developer: developer@example.com / dev123
         </p>
       </div>
     </div>

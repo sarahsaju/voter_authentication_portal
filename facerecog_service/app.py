@@ -21,11 +21,14 @@ app = Flask(__name__)
 app.config['MAX_CONTENT_LENGTH'] = 16 * 1024 * 1024  # 16MB max
 
 THRESHOLD = float(os.environ.get('FACE_SIM_THRESHOLD', '0.59'))
-PASSPORT_IMAGES_DIR = os.environ.get('PASSPORT_IMAGES_DIR', 'D:\\\\sarah\\\\openlab\\\\passport_images')
+# Use relative path - passport_images folder is now inside the project
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+PASSPORT_IMAGES_DIR = os.environ.get('PASSPORT_IMAGES_DIR', os.path.join(BASE_DIR, 'passport_images'))
 
 # Setup device and models (load once)
 device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
 print(f'[Flask] Using device: {device}')
+print(f'[Flask] Passport images directory: {PASSPORT_IMAGES_DIR}')
 resnet = InceptionResnetV1(pretrained='vggface2').eval().to(device)
 mtcnn = MTCNN(image_size=160, margin=10, device=device)
 print(f'[Flask] Models loaded. Threshold: {THRESHOLD}')
@@ -45,13 +48,21 @@ def get_embedding(img_bgr_or_pil):
     else:
         img = img_bgr_or_pil
     
-    face_tensor = mtcnn(img)
-    if face_tensor is None:
+    # Try to detect face - use looser margin for better detection
+    try:
+        face_tensor = mtcnn(img)
+        if face_tensor is None:
+            print(f'[Flask] MTCNN: No face detected in image')
+            return None
+        with torch.no_grad():
+            face_tensor = face_tensor.unsqueeze(0).to(device)
+            emb = resnet(face_tensor).cpu().numpy().flatten()
+        normalized_emb = emb / np.linalg.norm(emb)
+        print(f'[Flask] Face embedding computed successfully, norm={np.linalg.norm(emb):.4f}')
+        return normalized_emb
+    except Exception as e:
+        print(f'[Flask] Error in get_embedding: {str(e)}')
         return None
-    with torch.no_grad():
-        face_tensor = face_tensor.unsqueeze(0).to(device)
-        emb = resnet(face_tensor).cpu().numpy().flatten()
-    return emb / np.linalg.norm(emb)
 
 def cosine_similarity(a, b):
     """Compute cosine similarity between two embeddings."""
@@ -96,18 +107,25 @@ def verify_face():
         if image_file.filename == '':
             return jsonify({'success': False, 'message': 'no file selected'}), 400
         
+        print(f'[Flask] Verifying voter: {voter_id}, image: {image_file.filename}')
+        
         # Read image from request
         image_bytes = image_file.read()
         nparr = np.frombuffer(image_bytes, np.uint8)
         probe_img = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
         
         if probe_img is None:
-            return jsonify({'success': False, 'message': 'could not decode image', 'stdout': '', 'stderr': 'Image decode failed', 'code': 1}), 400
+            err = 'Could not decode image - may be corrupted'
+            print(f'[Flask] ERROR: {err}')
+            return jsonify({'success': False, 'message': err, 'stdout': '', 'stderr': err, 'code': 1}), 400
+        
+        print(f'[Flask] Probe image decoded: shape={probe_img.shape}')
         
         # Find stored image
         stored_path = find_stored_image(voter_id)
         if not stored_path:
-            stdout_msg = f'Stored image not found for {voter_id}'
+            stdout_msg = f'Stored image not found for {voter_id}. Checked in: {PASSPORT_IMAGES_DIR}'
+            print(f'[Flask] ERROR: {stdout_msg}')
             return jsonify({
                 'success': False,
                 'message': 'stored image not found',
@@ -117,10 +135,13 @@ def verify_face():
                 'sim': None
             }), 404
         
+        print(f'[Flask] Found stored image: {stored_path}')
+        
         # Load stored image
         stored_img = cv2.imread(stored_path)
         if stored_img is None:
             stdout_msg = f'Could not read stored image at {stored_path}'
+            print(f'[Flask] ERROR: {stdout_msg}')
             return jsonify({
                 'success': False,
                 'message': 'could not read stored image',
@@ -130,10 +151,14 @@ def verify_face():
                 'sim': None
             }), 500
         
+        print(f'[Flask] Stored image loaded: shape={stored_img.shape}')
+        
         # Get embeddings
+        print(f'[Flask] Computing embedding for stored image...')
         stored_emb = get_embedding(stored_img)
         if stored_emb is None:
             stdout_msg = 'No face detected in stored image'
+            print(f'[Flask] ERROR: {stdout_msg}')
             return jsonify({
                 'success': False,
                 'message': 'no face in stored image',
@@ -143,9 +168,11 @@ def verify_face():
                 'sim': None
             }), 400
         
+        print(f'[Flask] Computing embedding for probe image...')
         probe_emb = get_embedding(probe_img)
         if probe_emb is None:
             stdout_msg = 'No face detected in probe image'
+            print(f'[Flask] ERROR: {stdout_msg}')
             return jsonify({
                 'success': False,
                 'message': 'no face in probe image',
@@ -159,12 +186,14 @@ def verify_face():
         sim = cosine_similarity(probe_emb, stored_emb)
         matched = sim >= THRESHOLD
         
+        print(f'[Flask] SIM={sim:.4f}, THRESHOLD={THRESHOLD}, MATCHED={matched}')
+        
         stdout_msg = f'SIM:{sim:.4f}\n{"MATCH" if matched else "NO_MATCH"}'
         
         return jsonify({
             'success': matched,
             'sim': round(sim, 4),
-            'name': voter_id,  # In production, fetch from DB
+            'name': voter_id,
             'stdout': stdout_msg,
             'stderr': '',
             'code': 0
@@ -173,6 +202,7 @@ def verify_face():
     except Exception as e:
         import traceback
         stderr_msg = traceback.format_exc()
+        print(f'[Flask] EXCEPTION: {stderr_msg}')
         return jsonify({
             'success': False,
             'message': 'internal server error',

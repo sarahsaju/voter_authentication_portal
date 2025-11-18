@@ -28,7 +28,7 @@ const upload = multer({ dest: path.join(__dirname, 'uploads') });
 
 // Mongo setup
 let dbClient, db;
-let usersColl, votesColl, adminsColl, verificationsColl;
+let usersColl, votesColl, adminsColl, developersColl, verificationsColl;
 
 async function connectDb() {
   try {
@@ -38,6 +38,7 @@ async function connectDb() {
     usersColl = db.collection('users');
     votesColl = db.collection('votes');
     adminsColl = db.collection('admins');
+    developersColl = db.collection('developers');
     verificationsColl = db.collection('verifications');
     console.log(`✓ Connected to MongoDB database: ${DB_NAME}`);
   } catch (e) {
@@ -76,27 +77,31 @@ app.post('/api/auth/voter/start', async (req, res) => {
   }
 });
 
-// Admin login with email (not username)
+// Admin/Developer login with email and role
 
 app.post('/api/auth/admin/login', async (req, res) => {
   try {
-    const { email, password } = req.body;
+    const { email, password, role = 'admin' } = req.body;
     if (!email || !password) {
       return res.status(400).json({ success: false, error: 'Email and password required' });
     }
-    const admin = await adminsColl.findOne({ email });
-    if (!admin) {
+    
+    // Determine collection based on role
+    const collection = role === 'developer' ? db.collection('developers') : adminsColl;
+    const user = await collection.findOne({ email });
+    
+    if (!user) {
       return res.status(401).json({ success: false, error: 'Invalid credentials' });
     }
-    const ok = await bcrypt.compare(password, admin.password);
+    const ok = await bcrypt.compare(password, user.password);
     if (!ok) {
       return res.status(401).json({ success: false, error: 'Invalid credentials' });
     }
-    const token = jwt.sign({ sub: admin._id.toString(), role: 'admin', email }, JWT_SECRET, { expiresIn: '8h' });
+    const token = jwt.sign({ sub: user._id.toString(), role: role, email }, JWT_SECRET, { expiresIn: '8h' });
     return res.json({
       success: true,
       token,
-      admin: { _id: admin._id, email: admin.email, name: admin.name, role: admin.role }
+      admin: { _id: user._id, email: user.email, name: user.name, role: user.role || role }
     });
   } catch (e) {
     console.error('admin login error', e);
@@ -124,10 +129,14 @@ app.post('/api/verify-face', upload.single('image'), async (req, res) => {
 
     // Record audit entry
     try {
+      const similarity = parseFloat(resp.data.sim || resp.data.similarity || 0);
+      const THRESHOLD = 0.59;
+      const result = similarity >= THRESHOLD ? 'MATCH' : 'NO_MATCH';
+      
       await verificationsColl.insertOne({
         id_visible,
-        similarity: resp.data.sim || resp.data.similarity,
-        result: resp.data.stdout?.includes('MATCH') ? 'MATCH' : 'NO_MATCH',
+        similarity: similarity,
+        result: result,
         timestamp: new Date(),
         stdout: resp.data.stdout || '',
         stderr: resp.data.stderr || '',
@@ -190,6 +199,112 @@ app.get('/api/admin/audit', verifyToken, async (req, res) => {
   } catch (e) {
     console.error('admin/audit error', e);
     return res.status(500).json({ success: false, error: 'Server error' });
+  }
+});
+
+// Developer: Get all votes with voter details (protected)
+app.get('/api/developer/votes', verifyToken, async (req, res) => {
+  try {
+    if (req.user.role !== 'developer') {
+      return res.status(403).json({ success: false, error: 'Forbidden' });
+    }
+    const votes = await votesColl.find({}).toArray();
+    // Enrich with voter names
+    const enrichedVotes = await Promise.all(votes.map(async (vote) => {
+      const voter = await usersColl.findOne({ id_visible: vote.id_visible });
+      return { ...vote, voter_name: voter?.name || 'Unknown' };
+    }));
+    return res.json({ success: true, votes: enrichedVotes });
+  } catch (e) {
+    console.error('developer/votes error', e);
+    return res.status(500).json({ success: false, error: 'Server error' });
+  }
+});
+
+// Developer: Clear a vote (protected)
+app.post('/api/developer/clear-vote', verifyToken, async (req, res) => {
+  try {
+    if (req.user.role !== 'developer') {
+      return res.status(403).json({ success: false, error: 'Forbidden' });
+    }
+    const { id_visible } = req.body;
+    if (!id_visible) {
+      return res.status(400).json({ success: false, error: 'id_visible required' });
+    }
+    
+    // Delete vote from votes collection
+    await votesColl.deleteMany({ id_visible });
+    
+    // Mark voter as not voted
+    await usersColl.updateOne({ id_visible }, {
+      $set: { voted: false },
+      $unset: { vote_code: '', vote_time: '', selected_candidate: '' }
+    });
+    
+    return res.json({ success: true, message: 'Vote cleared' });
+  } catch (e) {
+    console.error('developer/clear-vote error', e);
+    return res.status(500).json({ success: false, error: 'Server error' });
+  }
+});
+
+// Admin: Add new voter with photo (protected)
+app.post('/api/admin/add-voter', verifyToken, upload.single('photo'), async (req, res) => {
+  try {
+    if (req.user.role !== 'admin' && req.user.role !== 'developer') {
+      return res.status(403).json({ success: false, error: 'Forbidden' });
+    }
+    
+    const { id_visible, name, email } = req.body;
+    
+    if (!id_visible || !name || !req.file) {
+      return res.status(400).json({ success: false, error: 'Missing id_visible, name, or photo' });
+    }
+    
+    // Check if voter already exists
+    const existingVoter = await usersColl.findOne({ id_visible });
+    if (existingVoter) {
+      return res.status(400).json({ success: false, error: 'Voter ID already exists' });
+    }
+    
+    // Save photo to passport_images folder
+    const baseDir = path.join(__dirname, '..', 'passport_images');
+    const photoFilename = `${id_visible}.jpg`;
+    const photoPath = path.join(baseDir, photoFilename);
+    
+    // Ensure directory exists
+    if (!fs.existsSync(baseDir)) {
+      fs.mkdirSync(baseDir, { recursive: true });
+    }
+    
+    // Copy uploaded file to passport_images
+    fs.copyFileSync(req.file.path, photoPath);
+    
+    // Add voter to database
+    const newVoter = {
+      id_visible,
+      name,
+      email: email || `${id_visible}@example.com`,
+      enrolled: true,
+      voted: false,
+      created_at: new Date()
+    };
+    
+    await usersColl.insertOne(newVoter);
+    
+    // Clean up uploaded temp file
+    try { fs.unlinkSync(req.file.path); } catch (e) {}
+    
+    return res.json({ 
+      success: true, 
+      message: `Voter ${name} added successfully`,
+      voter: newVoter
+    });
+  } catch (e) {
+    console.error('admin/add-voter error', e);
+    // Clean up on error
+    try { fs.unlinkSync(req.file?.path); } catch (e) {}
+    return res.status(500).json({ success: false, error: 'Server error: ' + e.message });
   }
 });
 

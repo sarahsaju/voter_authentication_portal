@@ -44,7 +44,24 @@ npm start
 **Expected Output**:
 ```
 ✓ MongoDB connected successfully!
-Server running at http://localhost:3000
+Server running at http://localhost:4000
+```
+
+### Step 2b: Seed Admin & Developer Users (First Time Only)
+
+Open a new terminal:
+
+```bash
+cd d:\sarah\openlab\voter-authentication_2
+
+# Seed admin user
+node seed_admin.js
+
+# Seed developer user
+node seed_developers.js
+
+# Seed voter data
+node seed_voters.js
 ```
 
 ### Step 3: Start Frontend Dev Server
@@ -98,22 +115,52 @@ Review your selection and click **"Confirm & Vote"**
 
 ---
 
-## 👨‍💼 Admin Portal
+## 👨‍💼 Admin & Developer Portals
 
-### Login to Admin Dashboard
-1. Go to http://localhost:5173/admin
-2. Enter credentials:
+### Admin Portal
+1. Go to http://localhost:5173
+2. Click **"Admin Login"** button
+3. Select role: **Admin**
+4. Enter credentials:
    - **Email**: `admin@example.com`
    - **Password**: `admin123`
-3. View:
-   - All registered voters
-   - Verification history (with similarity scores)
-   - Audit trail of all votes
-   - Face verification success/failure stats
+5. Access:
+   - **Verification Audit**: View all face verification attempts with similarity scores
+   - **Registered Voters**: See all voters with their vote status (Voted/Not Voted) and actual names
+   - **Add Voter**: Upload new voters with their roll number, name, and photo
+   - View actual voter names and voting statistics
+
+### Developer Portal
+1. Go to http://localhost:5173
+2. Click **"Admin Login"** button
+3. Select role: **Developer**
+4. Enter credentials:
+   - **Email**: `developer@example.com`
+   - **Password**: `dev123`
+5. Access all admin features PLUS:
+   - **Vote Details**: View who voted for which candidate
+   - **Clear Votes**: Reset a voter's vote status to allow re-voting
+   - Advanced monitoring and vote management capabilities
 
 ---
 
-## 🧪 Test Voter IDs (All 18)
+## ➕ Adding New Voters
+
+The admin can dynamically add new voters to the system:
+
+### Steps:
+1. Login as **Admin** (email: `admin@example.com`, password: `admin123`)
+2. Click the **"Add Voter"** tab
+3. Fill in:
+   - **Roll Number / Voter ID**: Unique identifier (e.g., `AM.EN.U4ECE23200`)
+   - **Full Name**: Voter's actual name (e.g., `JOHN DOE`)
+   - **Email**: Optional email address
+   - **Photo**: Upload a JPG or PNG image of the voter
+4. Click **"Add Voter"**
+5. The voter's photo is stored in the `passport_images` folder
+6. The voter can now login and vote immediately!
+
+---
 
 ```
 1.  AM.EN.U4ECE23108  - BETHA JYOTHI SWAROOP

@@ -4,16 +4,26 @@ import axios from 'axios';
 export default function AdminDashboard({ admin, onLogout }) {
   const [verifications, setVerifications] = useState([]);
   const [voters, setVoters] = useState([]);
+  const [votes, setVotes] = useState([]);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState('verifications');
   const [selectedVerification, setSelectedVerification] = useState(null);
+  const [isDeveloper] = useState(admin?.role === 'developer');
+  
+  // Add voter form state
+  const [showAddVoterForm, setShowAddVoterForm] = useState(false);
+  const [addVoterData, setAddVoterData] = useState({ id_visible: '', name: '', email: '', photo: null });
+  const [addVoterLoading, setAddVoterLoading] = useState(false);
+  const [addVoterMessage, setAddVoterMessage] = useState('');
 
   useEffect(() => {
     const token = localStorage.getItem('adminToken');
     if (activeTab === 'verifications') {
       fetchVerifications(token);
-    } else {
+    } else if (activeTab === 'voters') {
       fetchVoters(token);
+    } else if (activeTab === 'votes') {
+      fetchVotes(token);
     }
   }, [activeTab]);
 
@@ -42,6 +52,70 @@ export default function AdminDashboard({ admin, onLogout }) {
       console.error('Error fetching voters:', error);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const fetchVotes = async (token) => {
+    try {
+      setLoading(true);
+      const response = await axios.get('/api/developer/votes', {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      setVotes(response.data.votes || []);
+    } catch (error) {
+      console.error('Error fetching votes:', error);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleClearVote = async (id_visible) => {
+    const token = localStorage.getItem('adminToken');
+    try {
+      await axios.post('/api/developer/clear-vote', { id_visible }, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      // Refresh both voters and votes
+      fetchVoters(token);
+      fetchVotes(token);
+      alert('Vote cleared successfully');
+    } catch (error) {
+      console.error('Error clearing vote:', error);
+      alert('Failed to clear vote');
+    }
+  };
+
+  const handleAddVoter = async (e) => {
+    e.preventDefault();
+    setAddVoterLoading(true);
+    setAddVoterMessage('');
+
+    try {
+      const formData = new FormData();
+      formData.append('id_visible', addVoterData.id_visible);
+      formData.append('name', addVoterData.name);
+      formData.append('email', addVoterData.email);
+      formData.append('photo', addVoterData.photo);
+
+      const token = localStorage.getItem('adminToken');
+      const response = await axios.post('/api/admin/add-voter', formData, {
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'multipart/form-data'
+        }
+      });
+
+      setAddVoterMessage('✓ Voter added successfully!');
+      setAddVoterData({ id_visible: '', name: '', email: '', photo: null });
+      setTimeout(() => {
+        setShowAddVoterForm(false);
+        setAddVoterMessage('');
+        fetchVoters(token);
+      }, 1500);
+    } catch (error) {
+      setAddVoterMessage('✗ ' + (error.response?.data?.error || 'Failed to add voter'));
+    } finally {
+      setAddVoterLoading(false);
     }
   };
 
@@ -89,6 +163,28 @@ export default function AdminDashboard({ admin, onLogout }) {
           >
             Registered Voters ({voters.length})
           </button>
+          <button
+            onClick={() => setActiveTab('add-voter')}
+            className={`px-6 py-4 font-semibold border-b-2 transition ${
+              activeTab === 'add-voter'
+                ? 'border-blue-600 text-blue-600'
+                : 'border-transparent text-gray-600 hover:text-gray-800'
+            }`}
+          >
+            Add Voter
+          </button>
+          {isDeveloper && (
+            <button
+              onClick={() => setActiveTab('votes')}
+              className={`px-6 py-4 font-semibold border-b-2 transition ${
+                activeTab === 'votes'
+                  ? 'border-blue-600 text-blue-600'
+                  : 'border-transparent text-gray-600 hover:text-gray-800'
+              }`}
+            >
+              Vote Details ({votes.length})
+            </button>
+          )}
         </div>
       </div>
 
@@ -162,7 +258,7 @@ export default function AdminDashboard({ admin, onLogout }) {
                       <th className="px-6 py-3 text-left text-sm font-semibold text-gray-700">ID Visible</th>
                       <th className="px-6 py-3 text-left text-sm font-semibold text-gray-700">Name</th>
                       <th className="px-6 py-3 text-left text-sm font-semibold text-gray-700">Email</th>
-                      <th className="px-6 py-3 text-left text-sm font-semibold text-gray-700">Status</th>
+                      <th className="px-6 py-3 text-left text-sm font-semibold text-gray-700">Vote Status</th>
                       <th className="px-6 py-3 text-left text-sm font-semibold text-gray-700">Registered</th>
                     </tr>
                   </thead>
@@ -174,13 +270,139 @@ export default function AdminDashboard({ admin, onLogout }) {
                         <td className="px-6 py-3 text-sm text-gray-600">{voter.email}</td>
                         <td className="px-6 py-3 text-sm">
                           <span className={`px-3 py-1 rounded-full text-white text-xs font-bold ${
-                            voter.enrolled ? 'bg-green-500' : 'bg-yellow-500'
+                            voter.voted ? 'bg-green-500' : 'bg-yellow-500'
                           }`}>
-                            {voter.enrolled ? 'Active' : 'Pending'}
+                            {voter.voted ? 'Voted' : 'Not Voted'}
                           </span>
                         </td>
                         <td className="px-6 py-3 text-sm text-gray-600">
                           {new Date(voter.created_at).toLocaleDateString()}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
+
+        {!loading && activeTab === 'add-voter' && (
+          <div>
+            <h2 className="text-2xl font-bold text-gray-800 mb-4">Add New Voter</h2>
+            <div className="bg-white rounded-lg shadow p-8 max-w-2xl">
+              {addVoterMessage && (
+                <div className={`mb-4 px-4 py-3 rounded ${
+                  addVoterMessage.includes('✓') ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'
+                }`}>
+                  {addVoterMessage}
+                </div>
+              )}
+              <form onSubmit={handleAddVoter} className="space-y-4">
+                <div>
+                  <label className="block text-gray-700 font-medium mb-2">Roll Number / Voter ID</label>
+                  <input
+                    type="text"
+                    value={addVoterData.id_visible}
+                    onChange={(e) => setAddVoterData({ ...addVoterData, id_visible: e.target.value })}
+                    placeholder="e.g., AM.EN.U4ECE23200"
+                    className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:border-blue-500"
+                    required
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-gray-700 font-medium mb-2">Full Name</label>
+                  <input
+                    type="text"
+                    value={addVoterData.name}
+                    onChange={(e) => setAddVoterData({ ...addVoterData, name: e.target.value })}
+                    placeholder="e.g., JOHN DOE"
+                    className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:border-blue-500"
+                    required
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-gray-700 font-medium mb-2">Email (Optional)</label>
+                  <input
+                    type="email"
+                    value={addVoterData.email}
+                    onChange={(e) => setAddVoterData({ ...addVoterData, email: e.target.value })}
+                    placeholder="voter@example.com"
+                    className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:border-blue-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-gray-700 font-medium mb-2">Photo (JPG/PNG)</label>
+                  <input
+                    type="file"
+                    accept=".jpg,.jpeg,.png"
+                    onChange={(e) => setAddVoterData({ ...addVoterData, photo: e.target.files[0] })}
+                    className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:border-blue-500"
+                    required
+                  />
+                  {addVoterData.photo && (
+                    <p className="mt-2 text-sm text-gray-600">📁 {addVoterData.photo.name}</p>
+                  )}
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={addVoterLoading}
+                  className="w-full bg-blue-600 hover:bg-blue-700 disabled:bg-gray-400 text-white font-bold py-2 rounded-lg transition"
+                >
+                  {addVoterLoading ? 'Adding Voter...' : 'Add Voter'}
+                </button>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {!loading && activeTab === 'votes' && isDeveloper && (
+          <div>
+            <h2 className="text-2xl font-bold text-gray-800 mb-4">Vote Details</h2>
+            {votes.length === 0 ? (
+              <p className="text-gray-600">No votes cast yet.</p>
+            ) : (
+              <div className="bg-white rounded-lg shadow overflow-hidden">
+                <table className="w-full">
+                  <thead className="bg-gray-50 border-b">
+                    <tr>
+                      <th className="px-6 py-3 text-left text-sm font-semibold text-gray-700">Voter ID</th>
+                      <th className="px-6 py-3 text-left text-sm font-semibold text-gray-700">Voter Name</th>
+                      <th className="px-6 py-3 text-left text-sm font-semibold text-gray-700">Candidate</th>
+                      <th className="px-6 py-3 text-left text-sm font-semibold text-gray-700">Timestamp</th>
+                      <th className="px-6 py-3 text-left text-sm font-semibold text-gray-700">Vote Code</th>
+                      <th className="px-6 py-3 text-left text-sm font-semibold text-gray-700">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {votes.map((vote, idx) => (
+                      <tr key={idx} className="border-b hover:bg-gray-50">
+                        <td className="px-6 py-3 text-sm text-gray-800 font-mono">{vote.id_visible}</td>
+                        <td className="px-6 py-3 text-sm text-gray-800">{vote.voter_name}</td>
+                        <td className="px-6 py-3 text-sm">
+                          <span className="px-3 py-1 rounded-full bg-blue-100 text-blue-800 text-sm font-bold">
+                            {vote.selected_candidate}
+                          </span>
+                        </td>
+                        <td className="px-6 py-3 text-sm text-gray-600">
+                          {new Date(vote.timestamp).toLocaleString()}
+                        </td>
+                        <td className="px-6 py-3 text-sm font-mono text-gray-600">{vote.vote_code}</td>
+                        <td className="px-6 py-3 text-sm">
+                          <button
+                            onClick={() => {
+                              if (window.confirm(`Clear vote for ${vote.voter_name}?`)) {
+                                handleClearVote(vote.id_visible);
+                              }
+                            }}
+                            className="px-3 py-1 bg-red-500 hover:bg-red-600 text-white text-xs font-semibold rounded"
+                          >
+                            Clear Vote
+                          </button>
                         </td>
                       </tr>
                     ))}
