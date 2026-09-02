@@ -2,6 +2,8 @@
 
 A complete, production-ready voter authentication system using face recognition, Flask microservices, React frontend, and MongoDB backend.
 
+read the complete research paper here at https://doi.org/10.1109/ICECCC70334.2026.11633277
+
 ## 🎯 Features
 
 ### Voter Portal
